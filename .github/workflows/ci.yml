@@ -16,13 +16,13 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel
 
-      - name: Run C++ unit tests
+      - name: Run C++17 unit tests
         run: ctest --test-dir build --output-on-failure
 
-      - name: Run C++ benchmark suite
+      - name: Run C++17 benchmark sweep and export replay stream
         run: |
           mkdir -p results
-          ./build/fs_slam_bench --out-dir results
+          ./build/fs_slam_bench --out-dir results --export-replay /tmp/fs_slam_replay.json
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -32,7 +32,8 @@ jobs:
       - name: Install Python dependencies
         run: python -m pip install numpy matplotlib
 
-      - name: Run Python reference tests and generate plots
+      - name: Run Python unit tests, C++/Python parity check, and plot generation
         run: |
-          python -m unittest discover -s python_ref -v
+          python -m unittest discover -s python_ekf -v
+          python -m python_ekf.benchmark_python --replay /tmp/fs_slam_replay.json --out-dir results
           python scripts/plot_benchmark.py --results-dir results --out-dir docs/figures

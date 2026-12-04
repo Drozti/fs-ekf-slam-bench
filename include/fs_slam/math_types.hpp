@@ -4,21 +4,19 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <stdexcept>
 #include <vector>
 
 namespace fs_slam {
 
 constexpr double kPi = 3.14159265358979323846;
 
-inline double wrap_angle(double angle) {
-    while (angle > kPi) {
-        angle -= 2.0 * kPi;
+// Maps any angle to [-pi, pi), matching Python: (angle + pi) % (2*pi) - pi.
+inline double normalize_angle(double angle) {
+    double a = std::fmod(angle + kPi, 2.0 * kPi);
+    if (a < 0.0) {
+        a += 2.0 * kPi;
     }
-    while (angle <= -kPi) {
-        angle += 2.0 * kPi;
-    }
-    return angle;
+    return a - kPi;
 }
 
 struct Vec2 {
@@ -26,11 +24,30 @@ struct Vec2 {
     double y = 0.0;
 };
 
-struct Pose2D {
+// Rear-axle 4D robot state: [x, y, v, yaw]
+struct RobotState {
     double x = 0.0;
     double y = 0.0;
-    double theta = 0.0;
+    double v = 0.0;
+    double yaw = 0.0;
 };
+
+struct Quaternion {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    double w = 1.0;
+};
+
+inline double quaternion_to_yaw(const Quaternion& q) {
+    const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
+    const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
+    return std::atan2(siny_cosp, cosy_cosp);
+}
+
+inline double gravity_x_from_quaternion(const Quaternion& q, double g = 9.81) {
+    return 2.0 * (q.x * q.z + q.w * q.y) * g;
+}
 
 struct Mat2 {
     double a00 = 0.0, a01 = 0.0;
@@ -88,6 +105,21 @@ struct Mat3 {
     }
 };
 
+struct Mat4 {
+    std::array<double, 16> d{};
+
+    double& operator()(std::size_t r, std::size_t c) { return d[r * 4 + c]; }
+    double operator()(std::size_t r, std::size_t c) const { return d[r * 4 + c]; }
+
+    static Mat4 identity() {
+        Mat4 m;
+        for (std::size_t i = 0; i < 4; ++i) {
+            m(i, i) = 1.0;
+        }
+        return m;
+    }
+};
+
 class Matrix {
 public:
     Matrix() = default;
@@ -99,6 +131,8 @@ public:
 
     double& operator()(std::size_t r, std::size_t c) { return data_[r * cols_ + c]; }
     double operator()(std::size_t r, std::size_t c) const { return data_[r * cols_ + c]; }
+    double* row_ptr(std::size_t r) { return data_.data() + r * cols_; }
+    const double* row_ptr(std::size_t r) const { return data_.data() + r * cols_; }
 
     void resize_preserve(std::size_t new_rows, std::size_t new_cols, double fill = 0.0) {
         std::vector<double> next(new_rows * new_cols, fill);
@@ -127,7 +161,7 @@ public:
         }
     }
 
-    // Check positive semi-definiteness via Cholesky decomposition with tiny jitter tolerance.
+    // Cholesky positive semi-definiteness check with tiny numerical jitter tolerance.
     bool is_psd(double tol = 1e-10) const {
         if (rows_ != cols_ || rows_ == 0) {
             return false;

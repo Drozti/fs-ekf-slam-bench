@@ -1,7 +1,7 @@
 #pragma once
 
 #include "fs_slam/circuit.hpp"
-#include "fs_slam/ekf_slam.hpp"
+#include "fs_slam/math_types.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,16 +10,15 @@
 namespace fs_slam {
 
 struct BenchmarkMetrics {
-    double ekf_pos_rmse_m = 0.0;
-    double ekf_heading_rmse_deg = 0.0;
-    double ekf_final_err_m = 0.0;
-    double dr_pos_rmse_m = 0.0;
-    double dr_heading_rmse_deg = 0.0;
-    double dr_final_err_m = 0.0;
+    double pos_rmse_m = 0.0;
+    double heading_rmse_deg = 0.0;
+    double speed_rmse_mps = 0.0;
+    double final_err_m = 0.0;
     double landmark_rmse_m = 0.0;
     double mean_nees = 0.0;
     int mapped_landmarks = 0;
     int true_landmarks = 0;
+    int total_pruned = 0;
     double latency_mean_us = 0.0;
     double latency_p50_us = 0.0;
     double latency_p95_us = 0.0;
@@ -39,15 +38,15 @@ inline double percentile_sorted(const std::vector<double>& sorted, double p) {
     return sorted[lo] * (1.0 - frac) + sorted[hi] * frac;
 }
 
-inline double compute_pose_nees(const Pose2D& est, const Pose2D& truth, const Mat3& P_rr) {
+inline double compute_pose_nees(const RobotState& est, const RobotState& truth, const Mat3& P_xyyaw) {
     Mat3 P_inv;
-    if (!P_rr.invert(P_inv, 1e-12)) {
+    if (!P_xyyaw.invert(P_inv, 1e-12)) {
         return 0.0;
     }
     const double e[3] = {
         est.x - truth.x,
         est.y - truth.y,
-        wrap_angle(est.theta - truth.theta)
+        normalize_angle(est.yaw - truth.yaw)
     };
     double nees = 0.0;
     for (int r = 0; r < 3; ++r) {
@@ -58,6 +57,7 @@ inline double compute_pose_nees(const Pose2D& est, const Pose2D& truth, const Ma
     return nees;
 }
 
+// Nearest same-color (or any-color fallback) ground-truth cone distance RMSE.
 inline double compute_landmark_rmse(const std::vector<Landmark>& est,
                                     const std::vector<Landmark>& truth) {
     if (est.empty() || truth.empty()) {
@@ -67,11 +67,24 @@ inline double compute_landmark_rmse(const std::vector<Landmark>& est,
     for (const auto& lm : est) {
         double best_d2 = 1e18;
         for (const auto& gt : truth) {
+            if (gt.color != lm.color) {
+                continue;
+            }
             const double dx = lm.x - gt.x;
             const double dy = lm.y - gt.y;
             const double d2 = dx * dx + dy * dy;
             if (d2 < best_d2) {
                 best_d2 = d2;
+            }
+        }
+        if (best_d2 > 1e17) {
+            for (const auto& gt : truth) {
+                const double dx = lm.x - gt.x;
+                const double dy = lm.y - gt.y;
+                const double d2 = dx * dx + dy * dy;
+                if (d2 < best_d2) {
+                    best_d2 = d2;
+                }
             }
         }
         sq_sum += best_d2;

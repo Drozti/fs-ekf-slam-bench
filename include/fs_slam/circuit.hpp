@@ -8,65 +8,95 @@
 namespace fs_slam {
 
 enum class ConeColor : int {
-    Blue = 0,    // Left boundary
-    Yellow = 1,  // Right boundary
-    Unknown = 2
+    Blue = 0,
+    Yellow = 1,
+    Orange = 2
 };
 
 struct Landmark {
     int id = -1;
     double x = 0.0;
     double y = 0.0;
-    ConeColor color = ConeColor::Unknown;
+    ConeColor color = ConeColor::Blue;
 };
 
-struct ControlInput {
-    double v = 0.0;      // Forward wheel speed [m/s]
-    double omega = 0.0;  // IMU yaw rate [rad/s]
-    double dt = 0.05;    // Time step [s]
+struct ImuMeasurement {
+    double accel_x = 0.0;   // Longitudinal acceleration [m/s^2]
+    double yaw_rate = 0.0;  // Angular velocity around z [rad/s]
+    double yaw = 0.0;       // Orientation yaw [rad] extracted from quaternion
+    double grav_x = 0.0;    // Gravity compensation component along vehicle x [m/s^2]
+    double dt = 0.05;       // Step duration [s]
 };
 
+struct GpsMeasurement {
+    bool valid = false;
+    double lat_deg = 0.0;
+    double lon_deg = 0.0;
+};
+
+// Camera-frame polar cone detection: (r_c, b_c) measured from camera lens (+d_cam forward of rear axle).
 struct ConeObservation {
-    double range = 0.0;       // [m]
-    double bearing = 0.0;     // [rad] in vehicle frame
-    ConeColor color = ConeColor::Unknown;
-    int ground_truth_id = -1; // -1 for synthetic clutter / false positive (never used by SLAM)
+    double range = 0.0;       // r_c [m]
+    double bearing = 0.0;     // b_c [rad]
+    ConeColor color = ConeColor::Blue;
+    int ground_truth_id = -1; // -1 for split/clutter detections (never used by SLAM)
 };
 
 struct SimStep {
     double time_s = 0.0;
-    Pose2D true_pose;
-    ControlInput true_control;
-    ControlInput noisy_control;
+    RobotState true_state;
+    ImuMeasurement true_imu;
+    ImuMeasurement noisy_imu;
+    GpsMeasurement gps;
     std::vector<ConeObservation> observations;
 };
 
 struct SimConfig {
-    double dt = 0.05;                    // 20 Hz estimation loop
+    double dt = 0.05;                    // 20 Hz IMU & perception step
+    int gps_every_n_steps = 4;           // 5 Hz GNSS update
     int num_laps = 2;
-    double track_half_width = 2.6;       // [m] (5.2 m total Formula Student lane width)
-    double cone_spacing = 5.5;           // [m] along centerline
-    double nominal_speed = 9.0;          // [m/s] (~32 km/h autocross average)
+    double track_half_width = 2.5;       // [m] (5.0 m lane width)
+    double cone_spacing = 4.8;           // [m] along centerline
+    double nominal_speed = 9.0;          // [m/s]
 
-    // Control sensor noise (1-sigma)
-    double sigma_v = 0.18;               // Wheel odometry speed noise [m/s]
-    double sigma_omega = 0.035;          // IMU yaw-rate noise [rad/s]
-    double omega_bias = 0.004;           // Uncalibrated IMU yaw-rate drift bias [rad/s]
+    // Physical vehicle geometry (rear-axle reference frame)
+    double lr = 0.79;                    // Rear axle to GNSS antenna / CG [m]
+    double d_cam = 0.71;                 // Rear axle to camera lens [m]
+    double lat0_deg = 45.0;              // Synthetic local ENU origin latitude [deg]
+    double lon0_deg = 5.0;               // Synthetic local ENU origin longitude [deg]
 
-    // Perception (LiDAR / camera cone detector) model
-    double max_range = 16.0;             // [m]
-    double min_range = 1.0;              // [m]
-    double half_fov = 1.15;              // [rad] (~132 deg total horizontal FoV)
-    double sigma_range = 0.12;           // [m]
-    double sigma_bearing = 0.025;        // [rad] (~1.4 deg)
-    double detection_prob = 0.92;        // Probability of detecting a visible cone
-    double clutter_rate = 0.10;          // Expected false-positive cone detections per frame
+    // IMU noise & bias (1-sigma)
+    double sigma_accel = 0.25;           // [m/s^2]
+    double accel_bias = 0.03;            // [m/s^2]
+    double sigma_yaw_rate = 0.030;       // [rad/s]
+    double yaw_rate_bias = 0.005;        // [rad/s]
+    double sigma_imu_yaw = 0.12;         // [rad]
+    double imu_yaw_drift_amp = 0.05;     // [rad] low-frequency magnetic disturbance
+
+    // GNSS noise (1-sigma in local ENU meters)
+    double sigma_gps = 1.60;             // [m]
+    double gps_outlier_prob = 0.02;      // Occasional multipath spike
+    double gps_outlier_sigma = 8.0;      // [m]
+
+    // Camera cone detector model
+    double min_range = 0.8;              // [m]
+    double max_range = 15.0;             // [m]
+    double half_fov = 1.05;              // [rad] (~120 deg horizontal FoV)
+    double sigma_range = 0.16;           // [m]
+    double sigma_bearing = 0.045;        // [rad] (~2.6 deg)
+    double detection_prob = 0.92;
+    double double_detection_prob = 0.06; // Split bounding-box / ghost near true cone
+    double double_detection_range_std = 0.45;   // [m]
+    double double_detection_bearing_std = 0.07; // [rad]
+    double clutter_rate = 0.0;           // Isolated false positives per frame
 
     std::uint32_t seed = 42;
 };
 
 struct SyntheticDataset {
-    Pose2D initial_pose;
+    RobotState initial_state;
+    double lat0_deg = 45.0;
+    double lon0_deg = 5.0;
     std::vector<Landmark> true_landmarks;
     std::vector<SimStep> steps;
     double track_length_m = 0.0;

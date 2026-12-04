@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(fs_ekf_slam_bench VERSION 1.0.0 LANGUAGES CXX)
+project(fs_ekf_slam_bench VERSION 2.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(fs_slam_core STATIC
     src/circuit.cpp
+    src/jcbb.cpp
     src/ekf_slam.cpp
 )
 target_include_directories(fs_slam_core PUBLIC
